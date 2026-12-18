@@ -1,0 +1,34 @@
+name: Progressive tournament enrollment
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * *" # daily; one question in five additional tournaments
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  forecast_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Enroll in additional tournaments
+        run: uv run python forecast_all.py --mode enroll
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
+          KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          ENROLLMENT_TOURNAMENT_TARGET: "5"
+          ENROLLMENT_QUESTIONS_PER_TOURNAMENT: "1"

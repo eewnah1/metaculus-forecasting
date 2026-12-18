@@ -3,7 +3,10 @@ import asyncio
 import logging
 import os
 import sys
+from datetime import datetime, timezone
 from typing import Literal
+
+import requests
 
 from bot_helpers import print_run_summary_banner, print_startup_banner, silence_noisy_dependencies
 
@@ -62,12 +65,24 @@ BOT_TOURNAMENTS = [
 MARKET_PULSE_TOURNAMENTS = [MetaculusClient.CURRENT_MARKET_PULSE_ID]
 CUP_TOURNAMENTS = [MetaculusClient.CURRENT_METACULUS_CUP_ID]
 LONGFORM_TOURNAMENTS = ["ACX2026", "climate"]
+ANIMAL_FUTURES_TOURNAMENTS = [33016]
+CORE_TOURNAMENT_SLUGS = {
+    "market-pulse-26q4",
+    "fall-futureeval-2026",
+    "metaculus-cup-fall-2026",
+    "ACX2026",
+    "climate",
+    "minibench",
+    "33016",
+}
 
 TOURNAMENT_URLS = {
     "futureeval": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
     "market_pulse": "https://www.metaculus.com/tournament/market-pulse-26q4/",
     "cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
     "longform": "https://www.metaculus.com/tournaments/",
+    "animal": "https://www.metaculus.com/tournament/animal-futures/",
+    "enroll": "https://www.metaculus.com/tournaments/",
     "all": "https://www.metaculus.com/tournaments/",
     "test": "https://www.metaculus.com/tournament/bot-testing-area/",
 }
@@ -124,6 +139,83 @@ def make_bot(token: str, *, skip_previous: bool) -> FallTemplateBot2026:
     )
 
 
+def active_tournaments() -> list[dict]:
+    response = requests.get(
+        "https://www.metaculus.com/api/projects/tournaments/", timeout=30
+    )
+    response.raise_for_status()
+    now = datetime.now(timezone.utc)
+    tournaments = []
+    for row in response.json():
+        close_raw = row.get("close_date")
+        if not close_raw:
+            continue
+        try:
+            close_time = datetime.fromisoformat(close_raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if close_time <= now:
+            continue
+        row["_close_time"] = close_time
+        tournaments.append(row)
+    return tournaments
+
+
+def enrollment_rotation(tournaments: list[dict]) -> list[dict]:
+    def priority(row):
+        prize = float(row.get("prize_pool") or 0)
+        bot_status = row.get("bot_leaderboard_status") or ""
+        bot_prize_priority = 0 if bot_status in {"include", "bots_only"} else 1
+        return (
+            bot_prize_priority,
+            -prize,
+            row["_close_time"],
+            row.get("name") or "",
+        )
+
+    return sorted(tournaments, key=priority)
+
+
+def forecast_enrollment() -> list:
+    bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=True)
+    tournament_target = int(os.getenv("ENROLLMENT_TOURNAMENT_TARGET", "5"))
+    questions_per_tournament = int(os.getenv("ENROLLMENT_QUESTIONS_PER_TOURNAMENT", "1"))
+    tournaments = [
+        row
+        for row in enrollment_rotation(active_tournaments())
+        if (row.get("slug") or str(row.get("id"))) not in CORE_TOURNAMENT_SLUGS
+    ]
+    logger.info("Considering %s non-core active tournaments for enrollment", len(tournaments))
+
+    reports = []
+    enrolled_tournaments = 0
+    for row in tournaments:
+        if enrolled_tournaments >= tournament_target:
+            break
+        slug = row.get("slug") or str(row.get("id"))
+        try:
+            questions = bot.metaculus_client.get_all_open_questions_from_tournament(slug)
+        except Exception as exc:
+            logger.warning("Could not retrieve questions for %s: %s", slug, exc)
+            continue
+        unforecasted = [question for question in questions if not question.already_forecasted]
+        if not unforecasted:
+            logger.info("No unforecasted open questions in %s", slug)
+            continue
+        selected = unforecasted[:questions_per_tournament]
+        logger.info(
+            "Enrolling in %s (%s) with %s question(s)",
+            row.get("name"),
+            slug,
+            len(selected),
+        )
+        reports.extend(
+            asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
+        )
+        enrolled_tournaments += 1
+    return reports
+
+
 def forecast_in_mode(run_mode: str):
     if run_mode == "futureeval":
         bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=True)
@@ -137,12 +229,19 @@ def forecast_in_mode(run_mode: str):
     elif run_mode == "longform":
         bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=False)
         tournament_ids = LONGFORM_TOURNAMENTS
+    elif run_mode == "animal":
+        bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=True)
+        tournament_ids = ANIMAL_FUTURES_TOURNAMENTS
+    elif run_mode == "enroll":
+        return forecast_enrollment()
     elif run_mode == "all":
         return (
             forecast_in_mode("futureeval")
             + forecast_in_mode("market_pulse")
             + forecast_in_mode("cup")
             + forecast_in_mode("longform")
+            + forecast_in_mode("animal")
+            + forecast_in_mode("enroll")
         )
     elif run_mode == "test":
         bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=False)
@@ -166,12 +265,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Forecast all active Metaculus tournaments")
     parser.add_argument(
         "--mode",
-        choices=["futureeval", "market_pulse", "cup", "longform", "all", "test"],
+        choices=["futureeval", "market_pulse", "cup", "longform", "animal", "enroll", "all", "test"],
         default="all",
     )
     args = parser.parse_args()
     run_mode: Literal[
-        "futureeval", "market_pulse", "cup", "longform", "all", "test"
+        "futureeval", "market_pulse", "cup", "longform", "animal", "enroll", "all", "test"
     ] = args.mode
 
     print_startup_banner(run_mode, will_publish=True)

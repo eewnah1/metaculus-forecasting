@@ -1,0 +1,50 @@
+name: Daily Metaculus report
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * *" # daily report after enrollment and refresh jobs
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  report_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Generate report
+        run: uv run python daily_report.py --output metaculus_daily_report.md
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      - name: Upload report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: metaculus-daily-report
+          path: metaculus_daily_report.md
+      - name: Publish report issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Metaculus daily report - $(date -u +%F)"
+          existing=$(gh issue list --search "$title in:title" --json number --limit 1 --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file metaculus_daily_report.md
+          else
+            gh issue create --title "$title" --body-file metaculus_daily_report.md
+          fi
