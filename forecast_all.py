@@ -91,6 +91,7 @@ def transwarp_llm(
         timeout=timeout,
         allowed_tries=2,
         max_tokens=max_tokens,
+        reasoning_effort="low",
     )
 
 
