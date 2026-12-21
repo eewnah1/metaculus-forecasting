@@ -1,0 +1,303 @@
+import argparse
+import json
+import math
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+from integrations.keenable_searcher import KeenableSearcher
+
+API_BASE = "https://www.metaculus.com/api"
+TOKENHUB_URL = "https://console.transwarp-cloud.com/tokenhub/v1/chat/completions"
+
+MANUAL_TOURNAMENTS = [
+    {"id": 33136, "name": "Flucasting Tournament 2026/27", "tier": 1},
+    {"id": 1886, "name": "Forecasting Our World in Data", "tier": 1},
+    {"id": 1756, "name": "Climate Tipping Points", "tier": 2},
+    {"id": 33108, "name": "Metaculus Cup Fall 2026", "tier": 2},
+    {"id": 32920, "name": "Labor Automation Tournament", "tier": 3},
+    {"id": 32722, "name": "POTUS Predictions", "tier": 3},
+    {"id": 32829, "name": "U.S. Democracy Threat Index", "tier": 3},
+    {"id": 32840, "name": "US Midterms 2026", "tier": 3},
+    {"id": 1998, "name": "The Sagan Space Tournament", "tier": 4},
+    {"id": 32821, "name": "AI Pathways Tournament", "tier": 4},
+]
+
+
+def parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def auth_headers() -> dict[str, str]:
+    token = os.getenv("METACULUS_TOKEN", "").strip()
+    return {"Authorization": f"Token {token}", "Accept-Language": "en"} if token else {}
+
+
+def get_json_with_retries(url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    response = None
+    for attempt in range(5):
+        response = requests.get(url, params=params, headers=auth_headers(), timeout=40)
+        if response.status_code != 429:
+            break
+        retry_after = float(response.headers.get("Retry-After") or 5 * (2**attempt))
+        time.sleep(min(retry_after, 60))
+    response.raise_for_status()
+    return response.json()
+
+
+def tournament_lookup() -> dict[int, dict[str, Any]]:
+    data = get_json_with_retries(f"{API_BASE}/projects/tournaments/")
+    return {int(row["id"]): row for row in data if row.get("id")}
+
+
+def tournament_posts(identifier: int) -> list[dict[str, Any]]:
+    url = f"{API_BASE}/posts/"
+    params: dict[str, Any] | None = {
+        "limit": 100,
+        "tournaments": identifier,
+        "statuses": "open",
+        "with_cp": "true",
+        "include_conditional_cps": "false",
+    }
+    posts = []
+    for _ in range(8):
+        data = get_json_with_retries(url, params)
+        posts.extend(data.get("results") or [])
+        url = data.get("next")
+        params = None
+        if not url:
+            break
+        time.sleep(0.4)
+    return posts
+
+
+def post_questions(post: dict[str, Any]) -> list[dict[str, Any]]:
+    questions = []
+    if post.get("question"):
+        questions.append(post["question"])
+    group = post.get("group_of_questions") or {}
+    questions.extend(group.get("questions") or [])
+    return questions
+
+
+def compact_json(value: Any, limit: int = 1000) -> str:
+    if value in (None, "", [], {}):
+        return "not provided"
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return text[:limit] + ("..." if len(text) > limit else "")
+
+
+def collect_questions() -> list[dict[str, Any]]:
+    tournaments = tournament_lookup()
+    now = datetime.now(timezone.utc)
+    collected = []
+    seen = set()
+    for config in MANUAL_TOURNAMENTS:
+        row = tournaments.get(config["id"], {})
+        try:
+            posts = tournament_posts(config["id"])
+        except Exception as exc:
+            print(f"Could not scan {config['name']}: {exc}")
+            continue
+        for post in posts:
+            for question in post_questions(post):
+                if question.get("status") != "open" or question.get("id") in seen:
+                    continue
+                close_time = parse_time(question.get("scheduled_close_time") or post.get("scheduled_close_time"))
+                if close_time and close_time <= now:
+                    continue
+                seen.add(question.get("id"))
+                days_to_close = (close_time - now).total_seconds() / 86400 if close_time else 9999
+                prize = float(row.get("prize_pool") or 0)
+                question_count = max(int(row.get("questions_count") or 1), 1)
+                urgency = 4.0 if days_to_close <= 30 else 2.5 if days_to_close <= 120 else 1.4 if days_to_close <= 365 else 0.6
+                workload_bonus = 1.5 / math.sqrt(question_count)
+                prize_score = math.log10(prize + 10)
+                tier_penalty = {1: 0.0, 2: 0.25, 3: 0.8, 4: 1.2}.get(config["tier"], 1.0)
+                weight = float(question.get("question_weight") or 1)
+                score = urgency * (prize_score + workload_bonus) * weight - tier_penalty
+                collected.append(
+                    {
+                        "tournament": config["name"],
+                        "tournament_id": config["id"],
+                        "prize": prize,
+                        "post": post,
+                        "question": question,
+                        "close_time": close_time,
+                        "days_to_close": days_to_close,
+                        "score": score,
+                    }
+                )
+    return sorted(collected, key=lambda row: (-row["score"], row["days_to_close"]))
+
+
+def calibration_notes() -> str:
+    path = Path(__file__).with_name("calibration_summary.md")
+    if not path.exists():
+        return "No resolved-outcome calibration summary is available yet; use conservative calibration."
+    return path.read_text(encoding="utf-8", errors="ignore")[:1800]
+
+
+def research_question(title: str) -> str:
+    try:
+        return KeenableSearcher(max_results=4, timeout_seconds=20).get_formatted_results(title)[:2500]
+    except Exception as exc:
+        return f"Web search unavailable: {exc.__class__.__name__}"
+
+
+def question_payload(item: dict[str, Any]) -> str:
+    question = item["question"]
+    post = item["post"]
+    details = {
+        "tournament": item["tournament"],
+        "tournament_prize_usd": item["prize"],
+        "post_title": post.get("title"),
+        "question_title": question.get("title") or question.get("label") or post.get("title"),
+        "question_type": question.get("type"),
+        "question_weight": question.get("question_weight"),
+        "url": f"https://www.metaculus.com/questions/{post.get('id')}/",
+        "scheduled_close_time": question.get("scheduled_close_time") or post.get("scheduled_close_time"),
+        "scheduled_resolve_time": question.get("scheduled_resolve_time") or post.get("scheduled_resolve_time"),
+        "description": question.get("description") or (post.get("group_of_questions") or {}).get("description"),
+        "resolution_criteria": question.get("resolution_criteria") or (post.get("group_of_questions") or {}).get("resolution_criteria"),
+        "fine_print": question.get("fine_print") or (post.get("group_of_questions") or {}).get("fine_print"),
+        "options": question.get("options"),
+        "unit": question.get("unit"),
+        "scaling": question.get("scaling"),
+        "open_lower_bound": question.get("open_lower_bound"),
+        "open_upper_bound": question.get("open_upper_bound"),
+        "aggregations": question.get("aggregations"),
+    }
+    return json.dumps(details, ensure_ascii=False, indent=2)[:9000]
+
+
+def call_transwarp(prompt: str) -> str:
+    token = os.getenv("TRANSWARP_TOKENHUB_API_KEY", "").strip()
+    if not token:
+        raise RuntimeError("TRANSWARP_TOKENHUB_API_KEY is required")
+    payload: dict[str, Any] = {
+        "model": os.getenv("MANUAL_QUEUE_MODEL", "deepseek-v4.1-flash"),
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a calibrated expert forecaster assisting a human who will independently review and manually submit forecasts. Be concise, evidence-driven, and explicit about uncertainty. Never imply the human must accept the draft.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 1600,
+        "reasoning_effort": "low",
+    }
+    for attempt in range(4):
+        response = requests.post(
+            TOKENHUB_URL,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=180,
+        )
+        if response.status_code == 400 and "reasoning_effort" in payload:
+            payload.pop("reasoning_effort", None)
+            continue
+        if response.status_code in {429, 500, 502, 503, 504}:
+            time.sleep(5 * (2**attempt))
+            continue
+        response.raise_for_status()
+        data = response.json()
+        return data["choices"][0]["message"]["content"].strip()
+    response.raise_for_status()
+    raise RuntimeError("Transwarp request failed")
+
+
+def build_prompt(item: dict[str, Any], research: str) -> str:
+    return f"""Prepare one human-review forecasting draft. The user will personally inspect, edit if needed, and manually submit; this draft must not be treated as an automated submission.
+
+Calibration feedback:
+{calibration_notes()}
+
+Question data:
+{question_payload(item)}
+
+Recent web search results:
+{research}
+
+Return exactly these sections:
+1. **Suggested forecast** — for binary give probability YES; for multiple choice give percentages summing to 100%; for numeric/discrete give percentiles 10/20/40/60/80/90 plus a short range interpretation.
+2. **Confidence** — low/medium/high and why.
+3. **Evidence and reasoning** — 3–6 concise bullets, including base rates and resolution-criteria details.
+4. **Community/market comparison** — if aggregate data is present, say whether to be above/below/near it and why; otherwise say unavailable.
+5. **What would change this forecast** — 2–4 triggers.
+6. **Manual submission notes** — anything ambiguous the user must check before submitting."""
+
+
+def make_queue(items: list[dict[str, Any]], target: int) -> str:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    lines = [
+        "# Manual Metaculus review queue",
+        "",
+        "@eewnah1",
+        "",
+        f"Generated: {now}",
+        "",
+        "These are drafts only. Review the resolution criteria, exercise your own judgment, and manually submit anything you agree with.",
+        "",
+        "## Queue order",
+    ]
+    for index, item in enumerate(items[:target], 1):
+        close = item["close_time"].strftime("%Y-%m-%d") if item["close_time"] else "unknown"
+        lines.append(
+            f"{index}. **{item['tournament']}** — {item['question'].get('title') or item['post'].get('title')} — closes {close} — priority score {item['score']:.2f}"
+        )
+    lines.append("\n---\n")
+    for index, item in enumerate(items[:target], 1):
+        post = item["post"]
+        question = item["question"]
+        title = question.get("title") or question.get("label") or post.get("title") or "Untitled"
+        print(f"Drafting {index}/{target}: {title}")
+        research = research_question(title)
+        try:
+            draft = call_transwarp(build_prompt(item, research))
+        except Exception as exc:
+            draft = f"Draft generation failed: {exc.__class__.__name__}: {exc}"
+        close = question.get("scheduled_close_time") or post.get("scheduled_close_time") or "unknown"
+        lines.extend(
+            [
+                f"## {index}. {title}",
+                "",
+                f"- Tournament: **{item['tournament']}**",
+                f"- Type: `{question.get('type')}`",
+                f"- Close: `{close}`",
+                f"- Link: https://www.metaculus.com/questions/{post.get('id')}/",
+                "",
+                draft,
+                "",
+                "---",
+                "",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", default="manual_review_queue.md")
+    parser.add_argument("--target", type=int, default=int(os.getenv("MANUAL_QUESTION_TARGET", "10")))
+    args = parser.parse_args()
+    items = collect_questions()
+    print(f"Collected {len(items)} open manual-review questions")
+    report = make_queue(items, args.target)
+    with open(args.output, "w", encoding="utf-8") as file:
+        file.write(report)
+    print(f"Wrote {args.output}")
+
+
+if __name__ == "__main__":
+    main()

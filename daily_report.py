@@ -117,19 +117,20 @@ def scan_tournament(row: dict[str, Any], cutoff: float) -> dict[str, Any]:
     return result
 
 
-def leaderboard_entry(project_id: int, username: str) -> dict[str, Any] | None:
+def leaderboard_snapshot(project_id: int, username: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     try:
         response = requests.get(f"{API_BASE}/leaderboards/project/{project_id}/", timeout=30)
         response.raise_for_status()
         boards = response.json()
         entries = (boards[0].get("entries") or []) if boards else []
+        leader = entries[0] if entries else None
         for entry in entries:
             user = entry.get("user") or {}
             if user.get("username") == username:
-                return entry
+                return entry, leader
     except Exception:
-        return None
-    return None
+        pass
+    return None, None
 
 
 def fmt_score(value: Any) -> str:
@@ -171,18 +172,19 @@ def build_report(rows: list[dict[str, Any]], scans: dict[str, dict[str, Any]]) -
         "- Daily enrollment target: **5 additional tournaments, 1 question each**",
         "",
         "## Prize-eligible bot competition performance",
-        "| Competition | Bot rank | Bot score | Coverage | Human rank | Prize |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Competition | Bot rank | Bot score | Gap to leader | Coverage | Human rank | Prize |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for project_id, name in PRIZE_PROJECTS:
-        bot = leaderboard_entry(project_id, BOT_USERNAME)
-        human = leaderboard_entry(project_id, HUMAN_USERNAME)
+        bot, bot_leader = leaderboard_snapshot(project_id, BOT_USERNAME)
+        human, _ = leaderboard_snapshot(project_id, HUMAN_USERNAME)
         row = next((r for r in rows if r.get("id") == project_id), {})
         lines.append(
-            "| {} | {} | {} | {} | {} | ${} |".format(
+            "| {} | {} | {} | {} | {} | {} | ${} |".format(
                 name,
                 bot.get("rank") if bot else "not listed",
                 fmt_score(bot.get("score")) if bot else "—",
+                fmt_score((bot_leader.get("score") or 0) - (bot.get("score") or 0)) if bot and bot_leader else "—",
                 bot.get("coverage") if bot else "—",
                 human.get("rank") if human else "not listed",
                 row.get("prize_pool") or "0",

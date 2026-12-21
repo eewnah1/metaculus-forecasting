@@ -1,0 +1,34 @@
+name: Market Pulse close-window updates
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "53 * * * *" # hourly scan; only forecasts questions close to expiry
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  forecast_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Update Market Pulse questions near close
+        run: uv run python forecast_all.py --mode market_pulse_close
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
+          KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          MARKET_CLOSE_WINDOW_HOURS: "72"
+          MARKET_UPDATE_GAP_HOURS: "3"

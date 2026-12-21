@@ -1,0 +1,53 @@
+name: Manual forecast review queue
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "11 3 * * *" # daily human-review drafts for prize tournaments
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  manual_queue_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Generate manual review queue
+        run: uv run python manual_queue.py --output manual_review_queue.md
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
+          KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          MANUAL_QUESTION_TARGET: "10"
+      - name: Upload manual queue artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: manual-review-queue
+          path: manual_review_queue.md
+      - name: Publish manual queue issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Metaculus manual review queue - $(date -u +%F)"
+          existing=$(gh issue list --search "$title in:title" --json number --limit 1 --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file manual_review_queue.md
+          else
+            gh issue create --title "$title" --body-file manual_review_queue.md
+          fi

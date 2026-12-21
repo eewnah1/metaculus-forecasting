@@ -3,7 +3,8 @@ import asyncio
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Literal
 
 import requests
@@ -33,24 +34,40 @@ from main import FallTemplateBot2026
 from market_data import build_market_appendix
 
 
+def calibration_notes(max_chars: int = 1800) -> str:
+    path = Path(__file__).with_name("calibration_summary.md")
+    if not path.exists():
+        return ""
+    text = path.read_text(encoding="utf-8", errors="ignore").strip()
+    if not text:
+        return ""
+    return "Calibration feedback from resolved forecasts:\n" + text[:max_chars]
+
+
 class EnhancedFallTemplateBot(FallTemplateBot2026):
     _structure_output_validation_samples = 1
 
     async def run_research(self, question):
         research = await super().run_research(question)
+        sections = []
+        calibration = calibration_notes()
+        if calibration:
+            sections.append(calibration)
         market_appendix = await asyncio.to_thread(
             build_market_appendix, question.question_text
         )
         if market_appendix:
-            return market_appendix + "\n\nWeb search research:\n" + research
+            sections.append(market_appendix)
+        if sections:
+            return "\n\n".join(sections) + "\n\nWeb search research:\n" + research
         return research
 
     async def summarize_research(self, question, research):
         marker = "\n\nWeb search research:\n"
-        if research.startswith("Quantitative market data appendix") and marker in research:
-            market_appendix, web_research = research.split(marker, 1)
+        if marker in research:
+            context_appendix, web_research = research.split(marker, 1)
             web_summary = await super().summarize_research(question, web_research)
-            return market_appendix + "\n\nSummarized web research:\n" + web_summary
+            return context_appendix + "\n\nSummarized web research:\n" + web_summary
         return await super().summarize_research(question, research)
 
 
@@ -79,6 +96,7 @@ CORE_TOURNAMENT_SLUGS = {
 TOURNAMENT_URLS = {
     "futureeval": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
     "market_pulse": "https://www.metaculus.com/tournament/market-pulse-26q4/",
+    "market_pulse_close": "https://www.metaculus.com/tournament/market-pulse-26q4/",
     "cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
     "longform": "https://www.metaculus.com/tournaments/",
     "animal": "https://www.metaculus.com/tournament/animal-futures/",
@@ -176,6 +194,41 @@ def enrollment_rotation(tournaments: list[dict]) -> list[dict]:
     return sorted(tournaments, key=priority)
 
 
+def forecast_market_pulse_close_window() -> list:
+    bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=False)
+    close_hours = float(os.getenv("MARKET_CLOSE_WINDOW_HOURS", "72"))
+    update_gap_hours = float(os.getenv("MARKET_UPDATE_GAP_HOURS", "3"))
+    now_ts = datetime.now(timezone.utc).timestamp()
+    cutoff_ts = now_ts + close_hours * 3600
+    minimum_gap_seconds = update_gap_hours * 3600
+
+    questions = []
+    for tournament_id in MARKET_PULSE_TOURNAMENTS:
+        questions.extend(bot.metaculus_client.get_all_open_questions_from_tournament(tournament_id))
+
+    selected = []
+    for question in questions:
+        close_time = question.close_time
+        if close_time is None or close_time.timestamp() > cutoff_ts:
+            continue
+        try:
+            last_forecast = question.timestamp_of_my_last_forecast
+        except Exception:
+            last_forecast = None
+        last_forecast_ts = last_forecast.timestamp() if last_forecast else 0
+        if now_ts - last_forecast_ts >= minimum_gap_seconds:
+            selected.append(question)
+
+    logger.info(
+        "Found %s Market Pulse question(s) closing within %s hours and due for update",
+        len(selected),
+        close_hours,
+    )
+    if not selected:
+        return []
+    return asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
+
+
 def forecast_enrollment() -> list:
     bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=True)
     tournament_target = int(os.getenv("ENROLLMENT_TOURNAMENT_TARGET", "5"))
@@ -199,6 +252,12 @@ def forecast_enrollment() -> list:
             logger.warning("Could not retrieve questions for %s: %s", slug, exc)
             continue
         unforecasted = [question for question in questions if not question.already_forecasted]
+        unforecasted.sort(
+            key=lambda question: (
+                question.close_time.timestamp() if question.close_time else 4102444800,
+                -(question.question_weight or 1),
+            )
+        )
         if not unforecasted:
             logger.info("No unforecasted open questions in %s", slug)
             continue
@@ -223,6 +282,8 @@ def forecast_in_mode(run_mode: str):
     elif run_mode == "market_pulse":
         bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=False)
         tournament_ids = MARKET_PULSE_TOURNAMENTS
+    elif run_mode == "market_pulse_close":
+        return forecast_market_pulse_close_window()
     elif run_mode == "cup":
         bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=False)
         tournament_ids = CUP_TOURNAMENTS
@@ -265,12 +326,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Forecast all active Metaculus tournaments")
     parser.add_argument(
         "--mode",
-        choices=["futureeval", "market_pulse", "cup", "longform", "animal", "enroll", "all", "test"],
+        choices=["futureeval", "market_pulse", "market_pulse_close", "cup", "longform", "animal", "enroll", "all", "test"],
         default="all",
     )
     args = parser.parse_args()
     run_mode: Literal[
-        "futureeval", "market_pulse", "cup", "longform", "animal", "enroll", "all", "test"
+        "futureeval", "market_pulse", "market_pulse_close", "cup", "longform", "animal", "enroll", "all", "test"
     ] = args.mode
 
     print_startup_banner(run_mode, will_publish=True)

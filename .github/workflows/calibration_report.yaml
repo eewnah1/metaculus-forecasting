@@ -1,0 +1,44 @@
+name: Update calibration feedback
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 2 * * *" # daily before the main forecasting jobs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  calibration_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Generate calibration summary
+        run: uv run python calibration_report.py --output calibration_summary.md
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      - name: Commit updated calibration summary
+        run: |
+          git config user.name "H Tan"
+          git config user.email "eewnah1@gmail.com"
+          git add calibration_summary.md
+          if git diff --cached --quiet; then
+            echo "No calibration change"
+          else
+            git commit -m "Update calibration feedback"
+            git push
+          fi
