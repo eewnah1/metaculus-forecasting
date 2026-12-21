@@ -1,6 +1,6 @@
 # Calibration summary
 
-Generated: 2026-12-21 04:30 UTC
+Generated: 2026-12-21 04:34 UTC
 
 Resolved binary forecast sample is too small for reliable calibration.
 
