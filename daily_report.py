@@ -49,7 +49,7 @@ def tournament_posts(identifier: str | int) -> list[dict[str, Any]]:
         "limit": 100,
         "tournaments": identifier,
         "statuses": "open",
-        "with_cp": "false",
+        "with_cp": "true",
         "include_conditional_cps": "false",
     }
     posts = []

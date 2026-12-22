@@ -38,7 +38,7 @@ def resolved_posts(user_id: int, max_pages: int = 8) -> list[dict[str, Any]]:
         "limit": 100,
         "forecaster_id": user_id,
         "statuses": "resolved",
-        "with_cp": "false",
+        "with_cp": "true",
         "include_conditional_cps": "false",
     }
     posts = []
