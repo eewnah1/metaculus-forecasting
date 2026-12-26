@@ -128,7 +128,7 @@ def select_inference_provider() -> None:
             json={
                 "model": "glm-5.3-flash",
                 "messages": [{"role": "user", "content": "OK"}],
-                "max_tokens": 4,
+                "max_tokens": 16,
             },
             timeout=20,
         )
