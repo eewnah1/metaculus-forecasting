@@ -352,25 +352,38 @@ def call_omniakey(prompt: str) -> str:
     token = os.getenv("OMNIAKEY_API_KEY", "").strip()
     if not token:
         raise RuntimeError("OMNIAKEY_API_KEY is required")
-    response = requests.post(
-        OMNIAKEY_URL,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        json={
-            "model": os.getenv("OMNIAKEY_MANUAL_QUEUE_MODEL", "deepseek-v4.1-flash"),
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are a calibrated expert forecaster assisting a human who will independently review and manually submit forecasts. Be concise, evidence-driven, and explicit about uncertainty.",
+    models = [os.getenv("OMNIAKEY_MANUAL_QUEUE_MODEL", "gemini-3.8-flash")]
+    backup_model = os.getenv("OMNIAKEY_MANUAL_QUEUE_BACKUP_MODEL", "qwen3.8-flash")
+    if backup_model not in models:
+        models.append(backup_model)
+    last_error: Exception | None = None
+    for model in models:
+        try:
+            response = requests.post(
+                OMNIAKEY_URL,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={
+                    "model": model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "You are a calibrated expert forecaster assisting a human who will independently review and manually submit forecasts. Be concise, evidence-driven, and explicit about uncertainty.",
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 1600,
                 },
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0.2,
-            "max_tokens": 1600,
-        },
-        timeout=180,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"].strip()
+                timeout=180,
+            )
+            response.raise_for_status()
+            content = (response.json()["choices"][0]["message"].get("content") or "").strip()
+            if content:
+                return content
+            last_error = RuntimeError(f"{model} returned empty content")
+        except Exception as exc:
+            last_error = exc
+    raise RuntimeError(f"Omniakey request failed: {last_error}")
 
 
 def build_prompt(item: dict[str, Any], research: str) -> str:

@@ -144,6 +144,8 @@ def transwarp_llm(
     model: str, *, temperature: float, timeout: int, max_tokens: int
 ) -> GeneralLlm:
     use_omniakey = os.getenv("LLM_PROVIDER", "transwarp").strip().lower() == "omniakey"
+    if use_omniakey and model in {"deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash"}:
+        model = os.getenv("OMNIAKEY_FORECAST_MODEL", "gemini-3.8-flash")
     return TranswarpLlm(
         model=f"openai/{model}",
         api_key=require_env("OMNIAKEY_API_KEY" if use_omniakey else "TRANSWARP_TOKENHUB_API_KEY"),
