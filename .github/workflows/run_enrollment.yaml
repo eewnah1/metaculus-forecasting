@@ -25,7 +25,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Enroll in additional tournaments
-        run: uv run python forecast_all.py --mode enroll
+        run: |
+          uv run python forecast_all.py --mode enroll || true
+          uv run python baseline_forecast.py --mode enroll
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}

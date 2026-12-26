@@ -25,7 +25,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Run bot
-        run: uv run python forecast_all.py --mode market_pulse
+        run: |
+          uv run python forecast_all.py --mode market_pulse || true
+          uv run python baseline_forecast.py --mode market_pulse --max-questions 30
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
