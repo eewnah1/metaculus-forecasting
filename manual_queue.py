@@ -3,6 +3,7 @@ import json
 import math
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -386,6 +387,26 @@ def call_omniakey(prompt: str) -> str:
     raise RuntimeError(f"Omniakey request failed: {last_error}")
 
 
+def transwarp_available() -> bool:
+    token = os.getenv("TRANSWARP_TOKENHUB_API_KEY", "").strip()
+    if not token:
+        return False
+    try:
+        response = requests.post(
+            TOKENHUB_URL,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "model": os.getenv("MANUAL_QUEUE_MODEL", "deepseek-v4.1-flash"),
+                "messages": [{"role": "user", "content": "OK"}],
+                "max_tokens": 16,
+            },
+            timeout=20,
+        )
+        return response.status_code == 200
+    except Exception:
+        return False
+
+
 def build_prompt(item: dict[str, Any], research: str) -> str:
     return f"""Prepare one human-review forecasting draft. The user will personally inspect, edit if needed, and manually submit; this draft must not be treated as an automated submission.
 
@@ -455,21 +476,38 @@ def make_queue(items: list[dict[str, Any]], target: int) -> str:
             f"{index}. **{item['tournament']}** — {item['question'].get('title') or item['post'].get('title')} — closes {close} — priority score {item['score']:.2f}"
         )
     lines.append("\n---\n")
-    for index, item in enumerate(items[:target], 1):
+    use_transwarp = transwarp_available()
+    print(f"Primary manual-queue inference available: {use_transwarp}")
+
+    def make_draft(index_item: tuple[int, dict[str, Any]]) -> tuple[int, dict[str, Any], str, str, str]:
+        index, item = index_item
         post = item["post"]
         question = item["question"]
         title = question.get("title") or question.get("label") or post.get("title") or "Untitled"
         print(f"Drafting {index}/{target}: {title}")
         research = research_question(title)
         prompt = build_prompt(item, research)
-        try:
-            draft = call_transwarp(prompt)
-        except Exception as exc:
+        if use_transwarp:
+            try:
+                draft = call_transwarp(prompt)
+            except Exception:
+                draft = ""
+        else:
+            draft = ""
+        if not draft:
             try:
                 draft = call_omniakey(prompt)
             except Exception as fallback_exc:
                 draft = fallback_draft(item, research, fallback_exc)
         close = question.get("scheduled_close_time") or post.get("scheduled_close_time") or "unknown"
+        return index, item, title, close, draft
+
+    workers = max(1, int(os.getenv("MANUAL_QUEUE_PARALLELISM", "2")))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        drafted = list(executor.map(make_draft, enumerate(items[:target], 1)))
+    for index, item, title, close, draft in drafted:
+        question = item["question"]
+        post = item["post"]
         lines.extend(
             [
                 f"## {index}. {title}",

@@ -12,6 +12,7 @@ concurrency:
 jobs:
   forecast_job:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -30,7 +31,7 @@ jobs:
           uv run python forecast_all.py --mode market_pulse || primary_status=$?
           if [ "$primary_status" -ne 0 ] && [ -n "$OMNIAKEY_API_KEY" ]; then
             echo "Primary inference failed; retrying with alternate provider"
-            LLM_PROVIDER=omniakey uv run python forecast_all.py --mode market_pulse || true
+            LLM_PROVIDER=omniakey OMNIAKEY_FORECAST_MODEL=qwen3.8-flash uv run python forecast_all.py --mode market_pulse || true
           fi
           uv run python baseline_forecast.py --mode market_pulse --max-questions 30
         env:

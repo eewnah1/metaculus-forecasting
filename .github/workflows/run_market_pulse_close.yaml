@@ -3,7 +3,7 @@ name: Market Pulse close-window updates
 on:
   workflow_dispatch:
   schedule:
-    - cron: "53 * * * *" # hourly scan; only forecasts questions close to expiry
+    - cron: "23,53 * * * *" # twice-hourly scan; only forecasts questions close to expiry
 
 concurrency:
   group: ${{ github.workflow }}
@@ -12,6 +12,7 @@ concurrency:
 jobs:
   forecast_job:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -33,7 +34,7 @@ jobs:
               exit "$primary_status"
             fi
             echo "Primary inference failed; retrying with alternate provider"
-            LLM_PROVIDER=omniakey uv run python forecast_all.py --mode market_pulse_close
+            LLM_PROVIDER=omniakey OMNIAKEY_FORECAST_MODEL=qwen3.8-flash uv run python forecast_all.py --mode market_pulse_close
           fi
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
