@@ -114,6 +114,32 @@ def require_env(name: str) -> str:
     return value
 
 
+def select_inference_provider() -> None:
+    if os.getenv("LLM_PROVIDER") or not os.getenv("OMNIAKEY_API_KEY"):
+        return
+    transwarp_key = os.getenv("TRANSWARP_TOKENHUB_API_KEY", "").strip()
+    if not transwarp_key:
+        os.environ["LLM_PROVIDER"] = "omniakey"
+        return
+    try:
+        response = requests.post(
+            f"{TRANSWARP_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {transwarp_key}", "Content-Type": "application/json"},
+            json={
+                "model": "glm-5.3-flash",
+                "messages": [{"role": "user", "content": "OK"}],
+                "max_tokens": 4,
+            },
+            timeout=20,
+        )
+        if response.status_code != 200:
+            logger.warning("Primary inference preflight failed with HTTP %s; using alternate provider", response.status_code)
+            os.environ["LLM_PROVIDER"] = "omniakey"
+    except Exception as exc:
+        logger.warning("Primary inference preflight failed (%s); using alternate provider", exc.__class__.__name__)
+        os.environ["LLM_PROVIDER"] = "omniakey"
+
+
 def transwarp_llm(
     model: str, *, temperature: float, timeout: int, max_tokens: int
 ) -> GeneralLlm:
@@ -131,6 +157,7 @@ def transwarp_llm(
 
 
 def make_llms() -> dict[str, GeneralLlm | str]:
+    select_inference_provider()
     return {
         "default": transwarp_llm(
             "deepseek-v4.1-flash", temperature=0.25, timeout=180, max_tokens=6000
