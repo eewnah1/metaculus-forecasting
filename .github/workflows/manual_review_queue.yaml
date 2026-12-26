@@ -6,7 +6,7 @@ on:
     - cron: "11 3 * * *" # daily human-review drafts for prize tournaments
 
 permissions:
-  contents: read
+  contents: write
   issues: write
 
 concurrency:
@@ -36,6 +36,15 @@ jobs:
           OMNIAKEY_API_KEY: ${{ secrets.OMNIAKEY_API_KEY }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
           MANUAL_QUESTION_TARGET: "10"
+      - name: Persist manual queue state
+        run: |
+          git config user.name "H Tan"
+          git config user.email "eewnah1@gmail.com"
+          git add manual_queue_state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update manual review queue state"
+            git push
+          fi
       - name: Upload manual queue artifact
         uses: actions/upload-artifact@v4
         with:

@@ -394,6 +394,35 @@ Return exactly these sections:
 6. **Manual submission notes** — anything ambiguous the user must check before submitting."""
 
 
+def select_queue_items(items: list[dict[str, Any]], target: int) -> list[dict[str, Any]]:
+    state_path = Path(os.getenv("MANUAL_QUEUE_STATE_PATH", "manual_queue_state.json"))
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    except Exception:
+        state = {}
+    now = datetime.now(timezone.utc)
+
+    def freshness_key(item: dict[str, Any]) -> tuple[int, float, float]:
+        queued_at = (state.get(str(item["post"].get("id"))) or {}).get("queued_at")
+        if not queued_at:
+            group = 0
+            age_days = 9999.0
+        else:
+            try:
+                queued_time = datetime.fromisoformat(queued_at)
+                age_days = (now - queued_time).total_seconds() / 86400
+            except Exception:
+                age_days = 9999.0
+            group = 0 if age_days >= 14 else 1
+        return (group, -item["score"], -age_days)
+
+    selected = sorted(items, key=freshness_key)[:target]
+    for item in selected:
+        state[str(item["post"].get("id"))] = {"queued_at": now.isoformat(), "tournament": item["tournament"]}
+    state_path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return selected
+
+
 def make_queue(items: list[dict[str, Any]], target: int) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
@@ -453,7 +482,9 @@ def main() -> None:
     args = parser.parse_args()
     items = collect_questions()
     print(f"Collected {len(items)} open manual-review questions")
-    report = make_queue(items, args.target)
+    selected = select_queue_items(items, args.target)
+    print(f"Selected {len(selected)} manual-review question(s)")
+    report = make_queue(selected, args.target)
     with open(args.output, "w", encoding="utf-8") as file:
         file.write(report)
     print(f"Wrote {args.output}")
