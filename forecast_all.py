@@ -175,7 +175,7 @@ def make_llms() -> dict[str, GeneralLlm | str]:
 def make_bot(token: str, *, skip_previous: bool) -> FallTemplateBot2026:
     return EnhancedFallTemplateBot(
         research_reports_per_question=1,
-        predictions_per_research_report=3,
+        predictions_per_research_report=int(os.getenv("PREDICTIONS_PER_RESEARCH_REPORT", "3")),
         use_research_summary_to_forecast=True,
         publish_reports_to_metaculus=True,
         folder_to_save_reports_to=None,
