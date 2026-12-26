@@ -38,3 +38,26 @@ jobs:
           TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
           OMNIAKEY_API_KEY: ${{ secrets.OMNIAKEY_API_KEY }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+      - name: Refresh stale Animal Futures forecasts weekly
+        run: |
+          if [ "$(date -u +%u)" != "1" ]; then
+            echo "Weekly refresh runs on Mondays UTC"
+            exit 0
+          fi
+          primary_status=0
+          uv run python forecast_all.py --mode animal_refresh || primary_status=$?
+          if [ "$primary_status" -ne 0 ]; then
+            if [ -z "$OMNIAKEY_API_KEY" ]; then
+              exit "$primary_status"
+            fi
+            echo "Primary inference failed; retrying weekly refresh with alternate provider"
+            LLM_PROVIDER=omniakey uv run python forecast_all.py --mode animal_refresh
+          fi
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
+          OMNIAKEY_API_KEY: ${{ secrets.OMNIAKEY_API_KEY }}
+          KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          PREDICTIONS_PER_RESEARCH_REPORT: "2"
+          ANIMAL_REFRESH_DAYS: "7"
+          ANIMAL_REFRESH_MAX_QUESTIONS: "18"

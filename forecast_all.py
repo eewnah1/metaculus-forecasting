@@ -258,6 +258,31 @@ def forecast_market_pulse_close_window() -> list:
     return asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
 
 
+def forecast_animal_refresh() -> list:
+    bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=False)
+    stale_days = float(os.getenv("ANIMAL_REFRESH_DAYS", "7"))
+    max_questions = int(os.getenv("ANIMAL_REFRESH_MAX_QUESTIONS", "18"))
+    now_ts = datetime.now(timezone.utc).timestamp()
+    questions = []
+    for tournament_id in ANIMAL_FUTURES_TOURNAMENTS:
+        questions.extend(bot.metaculus_client.get_all_open_questions_from_tournament(tournament_id))
+    selected = []
+    for question in questions:
+        try:
+            last_forecast = question.timestamp_of_my_last_forecast
+        except Exception:
+            last_forecast = None
+        last_forecast_ts = last_forecast.timestamp() if last_forecast else 0
+        if now_ts - last_forecast_ts >= stale_days * 86400:
+            selected.append(question)
+    selected.sort(key=lambda question: question.close_time.timestamp() if question.close_time else 4102444800)
+    selected = selected[:max_questions]
+    logger.info("Refreshing %s stale Animal Futures forecast(s)", len(selected))
+    if not selected:
+        return []
+    return asyncio.run(bot.forecast_questions(selected, return_exceptions=True))
+
+
 def forecast_enrollment() -> list:
     bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=True)
     tournament_target = int(os.getenv("ENROLLMENT_TOURNAMENT_TARGET", "5"))
@@ -322,6 +347,8 @@ def forecast_in_mode(run_mode: str):
     elif run_mode == "animal":
         bot = make_bot(require_env("METACULUS_TOKEN"), skip_previous=True)
         tournament_ids = ANIMAL_FUTURES_TOURNAMENTS
+    elif run_mode == "animal_refresh":
+        return forecast_animal_refresh()
     elif run_mode == "enroll":
         return forecast_enrollment()
     elif run_mode == "all":
@@ -355,12 +382,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Forecast all active Metaculus tournaments")
     parser.add_argument(
         "--mode",
-        choices=["futureeval", "market_pulse", "market_pulse_close", "cup", "longform", "animal", "enroll", "all", "test"],
+        choices=["futureeval", "market_pulse", "market_pulse_close", "cup", "longform", "animal", "animal_refresh", "enroll", "all", "test"],
         default="all",
     )
     args = parser.parse_args()
     run_mode: Literal[
-        "futureeval", "market_pulse", "market_pulse_close", "cup", "longform", "animal", "enroll", "all", "test"
+        "futureeval", "market_pulse", "market_pulse_close", "cup", "longform", "animal", "animal_refresh", "enroll", "all", "test"
     ] = args.mode
 
     print_startup_banner(run_mode, will_publish=True)
