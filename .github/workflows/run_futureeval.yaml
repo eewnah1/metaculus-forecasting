@@ -3,7 +3,7 @@ name: Forecast FutureEval bot tournament
 on:
   workflow_dispatch:
   schedule:
-    - cron: "7 * * * *" # hourly; skips already-forecasted questions
+    - cron: "55 * * * *" # hourly before top-of-hour closes; skips already-forecasted questions
 
 concurrency:
   group: ${{ github.workflow }}
