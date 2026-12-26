@@ -180,6 +180,136 @@ def question_payload(item: dict[str, Any]) -> str:
     return json.dumps(details, ensure_ascii=False, indent=2)[:9000]
 
 
+def latest_forecast_values(question: dict[str, Any]) -> list[float] | None:
+    latest = ((question.get("my_forecasts") or {}).get("latest") or {})
+    values = latest.get("forecast_values")
+    if isinstance(values, list) and values:
+        return [float(value) for value in values]
+    return None
+
+
+def numeric_grid_for_question(question: dict[str, Any], size: int = 201) -> list[float]:
+    scaling = question.get("scaling") or {}
+    grid = scaling.get("continuous_range")
+    if isinstance(grid, list) and grid:
+        return [float(value) for value in grid]
+    lower = scaling.get("range_min", question.get("resolution_lower_bound"))
+    upper = scaling.get("range_max", question.get("resolution_upper_bound"))
+    try:
+        lower_value = float(lower)
+        upper_value = float(upper)
+    except (TypeError, ValueError):
+        return []
+    return [lower_value + (upper_value - lower_value) * index / (size - 1) for index in range(size)]
+
+
+def normal_cdf(value: float, mean: float, sigma: float) -> float:
+    return 0.5 * (1 + math.erf((value - mean) / (sigma * math.sqrt(2))))
+
+
+def heuristic_numeric_cdf(question: dict[str, Any]) -> tuple[list[float], list[float]]:
+    grid = numeric_grid_for_question(question)
+    if not grid:
+        return [], []
+    span = max(grid[-1] - grid[0], 1e-9)
+    mean = (grid[0] + grid[-1]) / 2
+    sigma = span * 0.18
+    return grid, [normal_cdf(value, mean, sigma) for value in grid]
+
+
+def percentile_grid_values(question: dict[str, Any], cdf: list[float]) -> dict[int, float]:
+    grid = numeric_grid_for_question(question, len(cdf))
+    if not grid or not cdf:
+        return {}
+    if len(grid) != len(cdf):
+        grid = [grid[0] + (grid[-1] - grid[0]) * index / (len(cdf) - 1) for index in range(len(cdf))]
+    result = {}
+    for percentile in [10, 20, 40, 60, 80, 90]:
+        target = percentile / 100
+        index = min(range(len(cdf)), key=lambda i: abs(cdf[i] - target))
+        result[percentile] = grid[index]
+    return result
+
+
+def format_forecast_value(question_type: str, value: float) -> str:
+    if question_type == "date":
+        try:
+            return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            return f"{value:.0f}"
+    if abs(value) >= 1000:
+        return f"{value:,.0f}"
+    return f"{value:.4g}"
+
+
+def suggested_forecast_text(question: dict[str, Any]) -> tuple[str, bool]:
+    question_type = question.get("type") or ""
+    values = latest_forecast_values(question)
+    used_existing = values is not None
+    if question_type == "binary":
+        probability = values[0] if values else 0.35
+        return f"Probability YES: **{probability * 100:.1f}%**", used_existing
+    if question_type == "multiple_choice":
+        options = list(question.get("options") or [])
+        if values and options and len(values) == len(options):
+            parts = [f"{option} {probability * 100:.1f}%" for option, probability in zip(options, values)]
+        elif options:
+            parts = [f"{option} {100 / len(options):.1f}%" for option in options]
+        else:
+            parts = ["uniform across available options"]
+        return "; ".join(parts), used_existing
+    if question_type in {"numeric", "discrete", "date"}:
+        cdf = values
+        if cdf is None:
+            _, cdf = heuristic_numeric_cdf(question)
+        percentiles = percentile_grid_values(question, cdf or [])
+        if percentiles:
+            rendered = "/".join(
+                f"p{percentile} {format_forecast_value(question_type, value)}"
+                for percentile, value in percentiles.items()
+            )
+            return rendered, used_existing
+    return "No reliable numeric suggestion available; inspect manually.", used_existing
+
+
+def fallback_draft(item: dict[str, Any], research: str, error: Exception) -> str:
+    question = item["question"]
+    post = item["post"]
+    suggestion, used_existing = suggested_forecast_text(question)
+    source = (
+        "Uses the existing visible bot forecast as a starting point because model inference is unavailable."
+        if used_existing
+        else "No model inference or existing bot forecast is available, so this is a conservative heuristic prior."
+    )
+    research_lines = []
+    for line in research.splitlines():
+        cleaned = line.strip().strip("- ")
+        if cleaned and not cleaned.startswith("#") and "http" not in cleaned.lower():
+            research_lines.append(cleaned[:220])
+        if len(research_lines) == 3:
+            break
+    if not research_lines:
+        research_lines = ["No usable web-search summary was available in the automated queue."]
+    close = question.get("scheduled_close_time") or post.get("scheduled_close_time") or "unknown"
+    return f"""1. **Suggested forecast** — {suggestion}
+
+2. **Confidence** — **Low**. {source} Treat this as a starting point only.
+
+3. **Evidence and reasoning**
+- Automated model inference failed with `{error.__class__.__name__}`; this fallback preserves queue coverage rather than pretending to be full research.
+- Resolution criteria and fine print should be checked carefully before any manual submission.
+- Scheduled close: `{close}`.
+- Recent search snapshot: {research_lines[0]}
+- Additional context: {research_lines[1] if len(research_lines) > 1 else 'not available'}
+- Additional context: {research_lines[2] if len(research_lines) > 2 else 'not available'}
+
+4. **Community/market comparison** — Aggregate community data is unavailable or hidden in the API response for this question. Do not assume the suggestion is independent of crowd information.
+
+5. **What would change this forecast** — material news after the queue was generated; clarification of resolution criteria; a visible community/market aggregate substantially different from the draft; new authoritative data before close.
+
+6. **Manual submission notes** — This is a degraded fallback draft because the normal research model is unavailable. Review the linked question directly and submit only if you independently agree."""
+
+
 def call_transwarp(prompt: str) -> str:
     token = os.getenv("TRANSWARP_TOKENHUB_API_KEY", "").strip()
     if not token:
@@ -266,7 +396,7 @@ def make_queue(items: list[dict[str, Any]], target: int) -> str:
         try:
             draft = call_transwarp(build_prompt(item, research))
         except Exception as exc:
-            draft = f"Draft generation failed: {exc.__class__.__name__}: {exc}"
+            draft = fallback_draft(item, research, exc)
         close = question.get("scheduled_close_time") or post.get("scheduled_close_time") or "unknown"
         lines.extend(
             [
