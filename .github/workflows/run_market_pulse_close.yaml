@@ -25,10 +25,20 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Update Market Pulse questions near close
-        run: uv run python forecast_all.py --mode market_pulse_close
+        run: |
+          primary_status=0
+          uv run python forecast_all.py --mode market_pulse_close || primary_status=$?
+          if [ "$primary_status" -ne 0 ]; then
+            if [ -z "$OMNIAKEY_API_KEY" ]; then
+              exit "$primary_status"
+            fi
+            echo "Primary inference failed; retrying with alternate provider"
+            LLM_PROVIDER=omniakey uv run python forecast_all.py --mode market_pulse_close
+          fi
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
+          OMNIAKEY_API_KEY: ${{ secrets.OMNIAKEY_API_KEY }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
           MARKET_CLOSE_WINDOW_HOURS: "72"
           MARKET_UPDATE_GAP_HOURS: "3"

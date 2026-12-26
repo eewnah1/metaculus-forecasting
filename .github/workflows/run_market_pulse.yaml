@@ -26,9 +26,15 @@ jobs:
         run: uv sync --locked
       - name: Run bot
         run: |
-          uv run python forecast_all.py --mode market_pulse || true
+          primary_status=0
+          uv run python forecast_all.py --mode market_pulse || primary_status=$?
+          if [ "$primary_status" -ne 0 ] && [ -n "$OMNIAKEY_API_KEY" ]; then
+            echo "Primary inference failed; retrying with alternate provider"
+            LLM_PROVIDER=omniakey uv run python forecast_all.py --mode market_pulse || true
+          fi
           uv run python baseline_forecast.py --mode market_pulse --max-questions 30
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           TRANSWARP_TOKENHUB_API_KEY: ${{ secrets.TRANSWARP_TOKENHUB_API_KEY }}
+          OMNIAKEY_API_KEY: ${{ secrets.OMNIAKEY_API_KEY }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}

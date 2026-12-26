@@ -74,6 +74,7 @@ class EnhancedFallTemplateBot(FallTemplateBot2026):
 logger = logging.getLogger(__name__)
 
 TRANSWARP_BASE_URL = "https://console.transwarp-cloud.com/tokenhub/v1"
+OMNIAKEY_BASE_URL = "https://api.omniakey.com/v1"
 
 BOT_TOURNAMENTS = [
     MetaculusClient.CURRENT_AI_COMPETITION_ID,
@@ -116,10 +117,11 @@ def require_env(name: str) -> str:
 def transwarp_llm(
     model: str, *, temperature: float, timeout: int, max_tokens: int
 ) -> GeneralLlm:
+    use_omniakey = os.getenv("LLM_PROVIDER", "transwarp").strip().lower() == "omniakey"
     return TranswarpLlm(
         model=f"openai/{model}",
-        api_key=require_env("TRANSWARP_TOKENHUB_API_KEY"),
-        base_url=TRANSWARP_BASE_URL,
+        api_key=require_env("OMNIAKEY_API_KEY" if use_omniakey else "TRANSWARP_TOKENHUB_API_KEY"),
+        base_url=OMNIAKEY_BASE_URL if use_omniakey else TRANSWARP_BASE_URL,
         temperature=temperature,
         timeout=timeout,
         allowed_tries=2,

@@ -13,6 +13,7 @@ from integrations.keenable_searcher import KeenableSearcher
 
 API_BASE = "https://www.metaculus.com/api"
 TOKENHUB_URL = "https://console.transwarp-cloud.com/tokenhub/v1/chat/completions"
+OMNIAKEY_URL = "https://api.omniakey.com/v1/chat/completions"
 
 MANUAL_TOURNAMENTS = [
     {"id": 33136, "name": "Flucasting Tournament 2026/27", "tier": 1},
@@ -347,6 +348,31 @@ def call_transwarp(prompt: str) -> str:
     raise RuntimeError("Transwarp request failed")
 
 
+def call_omniakey(prompt: str) -> str:
+    token = os.getenv("OMNIAKEY_API_KEY", "").strip()
+    if not token:
+        raise RuntimeError("OMNIAKEY_API_KEY is required")
+    response = requests.post(
+        OMNIAKEY_URL,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        json={
+            "model": os.getenv("OMNIAKEY_MANUAL_QUEUE_MODEL", "deepseek-v4.1-flash"),
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are a calibrated expert forecaster assisting a human who will independently review and manually submit forecasts. Be concise, evidence-driven, and explicit about uncertainty.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": 1600,
+        },
+        timeout=180,
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"].strip()
+
+
 def build_prompt(item: dict[str, Any], research: str) -> str:
     return f"""Prepare one human-review forecasting draft. The user will personally inspect, edit if needed, and manually submit; this draft must not be treated as an automated submission.
 
@@ -393,10 +419,14 @@ def make_queue(items: list[dict[str, Any]], target: int) -> str:
         title = question.get("title") or question.get("label") or post.get("title") or "Untitled"
         print(f"Drafting {index}/{target}: {title}")
         research = research_question(title)
+        prompt = build_prompt(item, research)
         try:
-            draft = call_transwarp(build_prompt(item, research))
+            draft = call_transwarp(prompt)
         except Exception as exc:
-            draft = fallback_draft(item, research, exc)
+            try:
+                draft = call_omniakey(prompt)
+            except Exception as fallback_exc:
+                draft = fallback_draft(item, research, fallback_exc)
         close = question.get("scheduled_close_time") or post.get("scheduled_close_time") or "unknown"
         lines.extend(
             [
