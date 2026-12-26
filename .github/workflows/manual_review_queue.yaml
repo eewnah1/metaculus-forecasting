@@ -43,6 +43,7 @@ jobs:
           git add manual_queue_state.json
           if ! git diff --cached --quiet; then
             git commit -m "Update manual review queue state"
+            git pull --rebase
             git push
           fi
       - name: Upload manual queue artifact

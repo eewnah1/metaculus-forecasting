@@ -40,5 +40,6 @@ jobs:
             echo "No calibration change"
           else
             git commit -m "Update calibration feedback"
+            git pull --rebase
             git push
           fi
