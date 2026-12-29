@@ -1,4 +1,12 @@
 {
+  "14732": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Climate Tipping Points"
+  },
+  "15490": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Climate Tipping Points"
+  },
   "15492": {
     "queued_at": "2026-12-28T11:14:37.734695+00:00",
     "tournament": "Climate Tipping Points"
@@ -139,8 +147,40 @@
     "queued_at": "2026-12-26T08:01:02.369597+00:00",
     "tournament": "POTUS Predictions"
   },
+  "45230": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
+  "45419": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
+  "46082": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
   "46094": {
     "queued_at": "2026-12-26T08:01:02.369597+00:00",
     "tournament": "POTUS Predictions"
+  },
+  "46314": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
+  "46452": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
+  "46464": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
+  "46560": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
+  },
+  "46660": {
+    "queued_at": "2026-12-29T10:47:57.495816+00:00",
+    "tournament": "Metaculus Cup Fall 2026"
   }
 }
