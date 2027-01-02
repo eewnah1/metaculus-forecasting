@@ -1,19 +1,19 @@
 # Calibration summary
 
-Generated: 2027-01-01 10:15 UTC
+Generated: 2027-01-02 09:37 UTC
 
-Resolved binary forecasts: 9
-Mean Brier score: 0.2427 (lower is better; 0.2500 is uninformative coin-flip calibration)
-Mean forecast probability: 46.72%
-Observed positive rate: 66.67%
+Resolved binary forecasts: 17
+Mean Brier score: 0.1756 (lower is better; 0.2500 is uninformative coin-flip calibration)
+Mean forecast probability: 35.44%
+Observed positive rate: 35.29%
 
 Calibration bins:
 | Forecast bin | Count | Mean forecast | Observed positive rate | Mean Brier |
 |---|---:|---:|---:|---:|
-| 0%–20% | 3 | 2.5% | 33.3% | 0.307 |
-| 20%–40% | 1 | 22.0% | 100.0% | 0.608 |
+| 0%–20% | 7 | 3.4% | 14.3% | 0.134 |
+| 20%–40% | 4 | 30.0% | 25.0% | 0.233 |
 | 40%–60% | 1 | 58.0% | 100.0% | 0.176 |
-| 60%–80% | 2 | 71.5% | 50.0% | 0.235 |
+| 60%–80% | 3 | 70.3% | 33.3% | 0.311 |
 | 80%–100% | 2 | 95.0% | 100.0% | 0.003 |
 
 Operational adjustment:
@@ -22,12 +22,13 @@ Operational adjustment:
 - Preserve uncertainty when resolution criteria are ambiguous or evidence is thin.
 
 Recent resolved binary forecasts:
-- Will the Bank of Japan’s December 2026 Summary of Opinions use the word “neutral” at least five times?: forecast 65.0%, outcome NO, Brier 0.423
-- Will the Case-Shiller home price index for Tampa rise year over year in October 2026?: forecast 22.0%, outcome YES, Brier 0.608
-- Will China's Manufacturing PMI rise during December 2026?: forecast 58.0%, outcome YES, Brier 0.176
-- Will Tesla deliver a production Cybercab to an external retail customer before January 1, 2027?: forecast 78.0%, outcome YES, Brier 0.048
-- Will Gadi Eisenkot be serving as Prime Minister of Israel on December 31, 2026?: forecast 98.0%, outcome YES, Brier 0.000
 - Will Ukraine have de facto control of Dobropillia, Donetsk on December 31, 2026?: forecast 92.0%, outcome YES, Brier 0.006
+- Will criminal or civil immigration charges be brought against Ilhan Omar before 2027?: forecast 2.0%, outcome NO, Brier 0.000
+- Will Safe Superintelligence (SSI) release an AI model to the public in 2026?: forecast 1.0%, outcome NO, Brier 0.000
 - Will the United States attack Cuba before 2027?: forecast 4.0%, outcome YES, Brier 0.922
 - Will there be a bilateral ceasefire in the Russo-Ukrainian conflict before 2027?: forecast 2.0%, outcome NO, Brier 0.000
+- Will the S&P 500 close above 7,500 at the end of 2026?: forecast 28.0%, outcome NO, Brier 0.078
+- Will Nvidia's stock price close below $100 on any day in 2026?: forecast 1.0%, outcome NO, Brier 0.000
 - Will an AI-created song chart in the top 20 of the Billboard Hot 100 before 2027?: forecast 1.5%, outcome NO, Brier 0.000
+- Will the U.S. President or another executive branch official direct federal law enforcement to not enforce a federal court order in the following years? (2025-2026): forecast 35.0%, outcome NO, Brier 0.122
+- Will the U.S. president formally invoke the Insurrection Act in the following years? (2025-2026): forecast 35.0%, outcome NO, Brier 0.122
